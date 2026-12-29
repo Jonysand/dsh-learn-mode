@@ -1,0 +1,61 @@
+{
+  "name": "@local/dsh-learn-mode",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "author": "Jonysand",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Jonysand/dsh-learn-mode.git"
+  },
+  "homepage": "https://github.com/Jonysand/dsh-learn-mode#readme",
+  "bugs": {
+    "url": "https://github.com/Jonysand/dsh-learn-mode/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "learning",
+    "learn-mode"
+  ],
+  "type": "module",
+  "description": "Native Learn mode for DeepSeek Harness: an independent conversation view for learning, with in-chat diagrams, key points and a learning map.",
+  "scripts": {
+    "build": "node build-client.mjs",
+    "test": "node build-client.mjs && node --test test/*.test.mjs"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./store": "./store.js",
+    "./learning": "./learning.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "store.js",
+    "learning.js",
+    "client.js",
+    "prompt.md",
+    "vendor",
+    "build-client.mjs",
+    "src",
+    "cordis.patch.yml",
+    "README.md",
+    "docs"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-chat"
+      ]
+    }
+  }
+}
