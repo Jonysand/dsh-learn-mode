@@ -1101,7 +1101,7 @@
 
 .vl-workspace #btn-export { text-decoration: none; }
 
-.vl-workspace .page-jump { display: none; max-width: 180px; min-width: 0; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); border-radius: 8px; padding: 5px 8px; font-size: 13px; line-height: 1.3; }
+.vl-workspace .page-jump { display: none; max-width: 180px; min-width: 0; height: 32px; appearance: auto; -webkit-appearance: menulist; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); border-radius: 8px; padding: 4px 8px; font-size: 13px; line-height: 1.3; }
 
 @media (max-width: 1439px) {
  .vl-workspace .page-jump { display: block; }

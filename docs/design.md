@@ -12,7 +12,7 @@
 
 - **Agent preset**：`cordis.patch.yml` 声明宿主插件与 preset `learn`（显示名「学习模式」），工具清单与标准模式保持一致，查资料/读文件等能力仍在。回答格式里明确禁止为了检查图而运行命令或浏览器，只输出最终 `learn-view` 图块。
 - **会话即项目**：客户端 composer dock 调 `/ensure`；宿主确认 preset 为 `learn` 后创建 `$DSH_HOME/learn-mode/projects/<sessionId>/`，用 `workingDirectory.set` 切目录。数据只写独立 `learn-mode` 树，不读写旧 Vibe Learning 的 `data/`。
-- **原生会话流 + 学习工作区**：DSH 原生对话仍显示 Markdown 和 `learn-view` 围栏卡片；顶栏「学习页」「学习地图」用 `shell.overlay` 之外的 React portal 打开全屏 `.vl-workspace` 原生图层。工作区 DOM/交互由 `src/workspace.js` 直接挂载，CSS 从旧学习页作用域化到 `.vl-workspace`，不会污染 DSH 其它界面。工作区不是 iframe，不加载外部页面，不经过额外 HTTP 服务。
+- **原生会话流 + 学习工作区**：DSH 原生对话仍显示 Markdown 和 `learn-view` 围栏卡片；顶栏「学习页」「学习地图」用 `shell.overlay` 之外的 React portal 打开全屏 `.vl-workspace` 原生图层。原生围栏卡片与工作区共用 `src/workspace.js` 顶层抽出的 `createLearnFigureRenderer`、`fixLearnViewDrawings`、`applyLearnStep` 和 `WORKSPACE_CSS`（挂在 `.vl-workspace.vl-inline` 容器上，覆盖 fixed 定位并去掉内层卡片边框/背景冲突），支持全部 13 种图式而非只有 draw/steps；SVG 以 `viewBox` 原宽显示不放大，步骤进度存进程内 Map 防重挂载重置。颜色变量优先按 DSH 的 `body[data-ds-dark-theme]` / `html[data-ds-theme-source]` 解析，避免系统主题与 DSH 主题不一致时白底深字或深底深字。工作区不是 iframe，不加载外部页面，不经过额外 HTTP 服务。
 - **宿主事件捕获**：监听 `session/event` 的 `turn/start`、`user/message`、`assistant/message`、`turn/end`。工作区提问会先创建 `pending` 问答并把问题原文送入当前 DSH 会话（`sessionController.prompt`，`queue`）；`user/message` 按问题文本匹配问答并绑定本轮，`assistant/message` 记录本轮最终文本，`turn/end` 解析为块并落盘。原生输入框发送的问题自动归到开头页。`agent/assistant-stream` 的文本增量仅存内存给工作区和会话正在生成的问答显示，不写盘。
 - **每问上下文**：`systemPrompt.section` 始终提供 `prompt.md` 回答格式；当前 QA 存在时由 `learning.js` 组装该页最近 5 个问答、备注选中链（含原回答标记）、复述的原回答/来路、卡片模式提示和选中引用。提示在每轮回复完成前即可读取；下一轮由新的 `user/message` 切换 active QA。
 - **回答格式**：模型输出普通 Markdown + `learn-view` JSON 围栏。普通问答必须至少一张 `steps`（3–7 步）并按页写图内 `data-step`/`data-say`；备注卡片用 320 宽窄版 steps；复述用两张 draw 对比图；保存资料用 `learn-saved` 围栏。解析器也兼容旧 JSON 行格式作为容错，但提示词只要求围栏格式。
@@ -21,6 +21,7 @@
 - **重绘与输入法**：工作区轮询每 650ms 读取状态，但只有项目的 `updatedAt`、标题或回收区变化时才重绘学习区；正在生成的回答只更新对应 pending 占位，不重建已完成的图。输入法组合期间（`compositionstart` 到 `compositionend`）冻结整页和输入框重绘，组合结束后再冲刷待处理更新，因此非当前步骤不会随轮询闪烁，中文候选阶段不会丢内容或失焦。
 - **提问与取消**：工作区提问走 `/ask`，创建 QA 后调用 `sessionController.prompt`。取消调用 `/cancel`：当前活跃请求通知 `sessionController.cancel`；排队项读取 `state().queue` 后 `updateQueue` 移除；QA 从项目移除并把原问题退回原页输入框/卡片输入框。模型失败/空回答同样退回输入框并记录失败码。
 - **独立数据**：`store.js` 只操作 `DSH_HOME/learn-mode` 下按 sessionId 划分的目录；sessionId 正则校验，文件路径限制在项目 `files/`；写盘临时文件后 rename。`project.json` v2 保存 qas、trash（删除撤回）和 legacyMarks；v1 旧数据读取时迁移为开头页 QA。
+- **归档即删除**：监听 `workspace/session-archived`，清理该会话的内存问答、排队、流式文本和失败记录，再直接删除 `learn-mode/projects/<sessionId>/`（含 `project.json` 与 `files/`），不经过回收区或系统回收站。`ProjectStore` 在删除后保持会话关闭，阻止仍在收尾的回复事件、`ensure` 或写盘请求重新建目录；`workspace/session-unarchiving` 只重新允许建立新项目，旧数据不会恢复。监听 `workspace/session-deleted` 清理永久删除的会话及其后代。
 - **删除撤回**：删除备注/回答只是把 QA 移入项目 `trash`，最多等到下一次新问答创建时清空；GET `/undo` 返回可撤回条数，POST `/undo` 放回。客户端删空分支后回到父页。
 - **本地库资源**：宿主 `/plugin/learn-mode/vendor` 前缀路由提供 marked、DOMPurify、KaTeX JS/CSS/字体，都是从旧项目复制进 `vendor/` 的 MIT 文件，带许可证；不访问 CDN。
 
@@ -53,9 +54,9 @@
 
 ## 测试
 
-- 单元/宿主测试 `test/learn-mode.test.mjs`（11 项）：v2 存储、v1 迁移、标记/颜色/思维模型/删除撤回白名单、回答解析、备注链/复述上下文、宿主 ensure/cwd/拒绝其他 preset、工作区提问与流式捕获、原生输入归开头页、取消/失败/截断、独立性（无旧服务 URL/数据/嵌入浏览器）。
+- 单元/宿主测试 `test/learn-mode.test.mjs`（15 项）：v2 存储、v1 迁移、项目永久删除与迟到写入拦截、标记/颜色/思维模型/删除撤回白名单、回答解析、备注链/复述上下文、宿主 ensure/cwd/拒绝其他 preset、工作区提问与流式捕获、原生输入归开头页、取消/失败/截断、归档清理与恢复后新建空项目、永久删除多会话清理、独立性（无旧服务 URL/数据/嵌入浏览器）、客户端 13 种图式共享渲染与 XSS 转义/SVG 回退/分步类切换/窄屏下拉框防换行。
 - 隔离 DSH Web 实机（临时 `DSH_HOME`，web profile 链接本插件，删除旧测试数据，使用真实模型；测试结束删除临时服务/数据）：
-  - 真实回答以 `steps` 围栏返回，原生会话卡片显示白底图块、3 个步骤点和上下步按钮。
+  - 真实回答以 `steps` / `compare` / `instance` 围栏返回时，原生会话卡片全部用共享图式渲染（无原始 JSON 代码块），SVG 宽 600 原尺寸显示，圆点和「上一步/下一步」可翻页且重挂载后进度保留。
   - 「学习页」打开工作区；根页分步图有 20 个 `<text>`、3 个步骤点、隐藏后页元素 6 个；图内选中「数据」点「标记」写入 `marks` 且 `tspan.hl` 出现；点正文标记浮条显示「问 AI」「取消标记」；点「问 AI」生成右侧草稿卡片（引用原文、输入框自动聚焦、取消按钮）。
   - 备注卡片提问后出现排队/生成状态、新备注页出现在目录（嵌套在根页下），回答返回窄版三步图（320 宽），卡片展开为整页；顶层目录分支和面包屑正确。
   - 地图视图显示根页、备注页、子备注页块与标记/颜色分支，路径 6 条，右键拖动；颜色选择器把备注页从红改为紫并写盘。
@@ -69,4 +70,4 @@
 - 旧版离线单文件 HTML 导出/导入未迁入。
 - 旧首页全局项目列表与跨项目思维模型墙由 DSH 侧栏和每会话内「思维模型」入口替代，不跨会话聚合。
 - 旧课程/视频功能不在本插件内。
-- 学习项目不会随 DSH 会话删除自动清理；不主动把已有普通会话批量迁移。
+- 不把已有普通会话批量迁移为学习项目；归档或永久删除只清理对应会话，不触碰其它学习项目。

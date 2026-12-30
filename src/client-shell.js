@@ -13,34 +13,23 @@ window.__ModuleLoader__.load({
     const CHANGE_EVENT = 'dsh-learn-mode:changed'
     const OPEN_MAP_EVENT = 'dsh-learn-mode:open-map'
     const OPEN_PAGE_EVENT = 'dsh-learn-mode:open-page'
-    const VIEW_PREFIX = 'lv'
     const ASK_EVENT = 'dsh-learn-mode:ask'
     const WORKSPACE_CSS = /*__WORKSPACE_CSS__*/
     /*__WORKSPACE_JS__*/
 
     const GLOBAL_CSS = `
 .dsh-learn-card{position:relative;margin:12px 0 14px;border:1px solid var(--dsw-alias-border-l1);border-radius:14px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);overflow:visible;max-width:100%;box-shadow:0 1px 2px rgba(15,23,42,.04);--paper:#f2f4f7;--sheet:#ffffff;--ink:#16202b;--ink-2:#465363;--ink-3:#7a8491;--rule:#dce1e7;--accent:#2e44c6;--accent-soft:#e8ebfb;--marker:#ffe07a;--ok:#1c7a51;--r-causes:#b4590a;--r-contrast:#b3261e;--code-bg:#edf0f4}
-.dsh-learn-head{display:flex;align-items:center;gap:8px;padding:10px 12px 8px;min-height:24px}
-.dsh-learn-title{font-size:13px;font-weight:600;color:var(--dsw-alias-label-secondary);line-height:1.5;min-width:0;overflow-wrap:anywhere}
 .dsh-learn-head-actions{display:flex;align-items:center;gap:4px;margin-left:auto;flex:none}
 .dsh-learn-card-btn{font:inherit;font-size:12px;line-height:1.4;padding:4px 8px;border-radius:7px;border:1px solid var(--dsw-alias-border-l1);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;white-space:nowrap}
 .dsh-learn-card-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.dsh-learn-caption{padding:9px 12px 10px;margin:0 10px 10px;border-radius:10px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font-size:14px;line-height:1.7;white-space:pre-wrap}
-.dsh-learn-canvas{margin:0 10px 10px;padding:12px;border-radius:10px;background:var(--sheet);overflow-x:auto;color:var(--ink)}
-@media (prefers-color-scheme: dark){
-  .dsh-learn-card{--paper:#0F141A;--sheet:#161C24;--ink:#E3E8EE;--ink-2:#A8B2BE;--ink-3:#737E8A;--rule:#27303B;--accent:#8D9CFF;--accent-soft:#222A4D;--marker:#D8B43F;--ok:#5BC693;--r-causes:#F0A35E;--r-contrast:#F2867C;--code-bg:#1C242E}
-}
-.dsh-learn-canvas svg{display:block;width:100%;height:auto;max-width:720px;margin:0 auto;font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
-.dsh-learn-controls{display:flex;align-items:center;gap:8px;padding:0 12px 12px;flex-wrap:wrap}
-.dsh-learn-btn{font:inherit;font-size:12px;line-height:1.4;padding:5px 10px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
-.dsh-learn-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.dsh-learn-btn:disabled{opacity:.45;cursor:default}
-.dsh-learn-btn.primary{border-color:transparent;background:var(--dsw-alias-brand-primary);color:#fff}
-.dsh-learn-btn.primary:hover{background:var(--dsw-alias-button-primary-hover,var(--dsw-alias-brand-primary));color:#fff}
-.dsh-learn-step-count{font-size:12px;color:var(--dsw-alias-label-tertiary);margin:0 2px;min-width:38px;text-align:center}
-.dsh-learn-dots{display:flex;align-items:center;gap:4px}
-.dsh-learn-dot{width:6px;height:6px;padding:0;border:none;border-radius:50%;background:var(--dsw-alias-border-l2);cursor:pointer}
-.dsh-learn-dot.on{background:var(--dsw-alias-brand-primary)}
+.dsh-learn-native{margin:12px 0 14px;border:none;background:transparent;box-shadow:none}
+.vl-workspace.vl-inline{position:relative;inset:auto;z-index:auto;height:auto;width:100%;max-width:100%;overflow:visible;background:var(--sheet);isolation:isolate;border:1px solid var(--dsw-alias-border-l1,var(--rule));border-radius:14px;padding:12px 14px;margin:0;box-shadow:none;font:14px/1.65 var(--f-body);--paper:#F2F4F7;--sheet:#FFFFFF;--ink:#16202B;--ink-2:#465363;--ink-3:#7A8491;--rule:#DCE1E7;--accent:#2E44C6;--accent-ink:#FFFFFF;--accent-soft:#E8EBFB;--marker:#FFE07A;--marker-ink:#352A00;--sel:rgba(46,68,198,.18);--ok:#1C7A51;--ok-soft:#DDF1E6;--code-bg:#EDF0F4}
+body:not([data-ds-dark-theme]) .vl-workspace,html[data-ds-theme-source="light"] .vl-workspace{--paper:#F2F4F7;--sheet:#FFFFFF;--ink:#16202B;--ink-2:#465363;--ink-3:#7A8491;--rule:#DCE1E7;--accent:#2E44C6;--accent-ink:#FFFFFF;--accent-soft:#E8EBFB;--marker:#FFE07A;--marker-ink:#352A00;--sel:rgba(46,68,198,.18);--ok:#1C7A51;--ok-soft:#DDF1E6;--code-bg:#EDF0F4;--r-contains:#2E44C6;--r-isa:#6B4FBB;--r-needs:#0F7B8A;--r-causes:#B4590A;--r-contrast:#B3261E;--r-extends:#1C7A51;--r-example:#7A8491}
+body[data-ds-dark-theme] .vl-workspace,html[data-ds-theme-source="dark"] .vl-workspace{--paper:#0F141A;--sheet:#161C24;--ink:#E3E8EE;--ink-2:#A8B2BE;--ink-3:#737E8A;--rule:#27303B;--accent:#8D9CFF;--accent-ink:#0F141A;--accent-soft:#222A4D;--marker:#D8B43F;--marker-ink:#171200;--sel:rgba(141,156,255,.32);--ok:#5BC693;--ok-soft:#163126;--code-bg:#1C242E;--r-contains:#8D9CFF;--r-isa:#B9A4F5;--r-needs:#5CC3D1;--r-causes:#F0A35E;--r-contrast:#F2867C;--r-extends:#5BC693;--r-example:#9AA4B0;--shadow:0 1px 2px rgba(0,0,0,.3),0 8px 28px rgba(0,0,0,.35)}
+body[data-ds-dark-theme] .vl-workspace [data-tag],html[data-ds-theme-source="dark"] .vl-workspace [data-tag]{--tc:color-mix(in srgb,var(--te) 18%,var(--sheet))}
+.vl-workspace.vl-inline .vl-inline-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.vl-workspace.vl-inline .vl-inline-head .vt{font-size:14px;overflow-wrap:anywhere}
+.vl-workspace.vl-inline .vl-inline-body{min-width:0}
 .dsh-learn-feedback{padding:0 12px 10px;font-size:12px;color:var(--dsw-alias-label-tertiary);line-height:1.5}
 .dsh-learn-feedback.error{color:var(--dsw-alias-state-error-primary)}
 .dsh-learn-ask-modal{box-sizing:border-box;width:min(540px,100%);padding:18px;border:1px solid var(--dsw-alias-border-l1);border-radius:16px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);box-shadow:0 24px 80px rgba(15,23,42,.32)}
@@ -163,9 +152,19 @@ window.__ModuleLoader__.load({
       const parsed = JSON.parse(source)
       const view = parsed && parsed.view && typeof parsed.view === 'object' ? parsed.view : parsed
       if (!view || typeof view !== 'object' || Array.isArray(view)) throw new Error('图块不是对象')
-      if (view.kind !== 'draw' && view.kind !== 'steps') throw new Error('不支持的图块类型')
-      if (typeof view.svg !== 'string' || !view.svg.trim()) throw new Error('图块没有 SVG')
+      if (!view.kind || !Object.prototype.hasOwnProperty.call(LEARN_VIEW_KINDS, view.kind)) throw new Error('不支持的图块类型')
+      if (view.kind === 'draw' && (typeof view.svg !== 'string' || !view.svg.trim())) throw new Error('图块没有 SVG')
+      if (view.kind === 'steps' && !Array.isArray(view.steps) && (typeof view.svg !== 'string' || !view.svg.trim())) throw new Error('图块没有步骤或 SVG')
       return view
+    }
+
+    function ensureWorkspaceStyles() {
+      if (typeof document === 'undefined') return
+      if (document.querySelector('style[data-dsh-learn-ws-css]')) return
+      const style = document.createElement('style')
+      style.dataset.dshLearnWsCss = '1'
+      style.textContent = WORKSPACE_CSS
+      document.head.appendChild(style)
     }
 
     const SVG_TAGS = new Set([
@@ -187,8 +186,6 @@ window.__ModuleLoader__.load({
       'word-spacing', 'vector-effect', 'shape-rendering', 'clip-path', 'xmlns',
       'xmlns:xlink', 'version',
     ])
-
-    let svgSeq = 0
 
     function sanitizeSvg(input, prefix) {
       const source = String(input == null ? '' : input).trim()
@@ -398,93 +395,95 @@ window.__ModuleLoader__.load({
       }, children)
     }
 
-    function StepDots({ count, step, onGo }) {
-      const dots = []
-      for (let i = 0; i < count; i += 1) {
-        dots.push(h('button', {
-          key: i, type: 'button', className: `dsh-learn-dot${i === step ? ' on' : ''}`,
-          'aria-label': `第 ${i + 1} 步`, onClick: () => onGo(i),
-        }))
-      }
-      return h('span', { className: 'dsh-learn-dots' }, dots)
+    const nativeStepAt = new Map()
+    const nativeRenderer = createLearnFigureRenderer({
+      md(src) {
+        const text = String(src == null ? '' : src)
+        if (window.marked && window.DOMPurify) {
+          ensureLearnPurifyHooks()
+          try { return window.DOMPurify.sanitize(window.marked.parse(text, { breaks: true, gfm: true })) } catch { /* fallback */ }
+        }
+        const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+        return text.split(/\n{2,}/).map((p) => '<p>' + esc(p).replace(/\n/g, '<br>') + '</p>').join('')
+      },
+      fallbackSvg: (svg) => sanitizeSvg(svg, 'lvf-'),
+    })
+
+    function viewStepKey(sessionId, code) {
+      const text = String(code || '')
+      let hash = 5381
+      for (let i = 0; i < text.length; i += 1) hash = ((hash << 5) + hash + text.charCodeAt(i)) | 0
+      return `${sessionId || ''}:${text.length}:${(hash >>> 0).toString(36)}`
     }
 
     function LearnViewCard(props) {
       const view = props.view
       const sessionId = props.sessionId
       const editable = props.editable
-      const canvasRef = React.useRef(null)
-      const [step, setStep] = React.useState(0)
-      const seqRef = React.useRef(0)
-      if (!seqRef.current) {
-        svgSeq += 1
-        seqRef.current = svgSeq
-      }
-      const svgHtml = React.useMemo(() => sanitizeSvg(view.svg, `${VIEW_PREFIX}${seqRef.current}-`), [view.svg])
-      const steps = React.useMemo(() => (Array.isArray(view.steps) ? view.steps.filter((item) => item && typeof item === 'object') : []).slice(0, 16), [view.steps])
-      const hasSteps = view.kind === 'steps' && steps.length > 0
-      const currentStep = hasSteps ? Math.min(step, steps.length - 1) : 0
-      const saysInsideSvg = /data-say\s*=/.test(String(view.svg || ''))
-      const caption = hasSteps ? (steps[currentStep].md || (saysInsideSvg ? '' : (steps[currentStep].say || ''))) : ''
+      const bodyRef = React.useRef(null)
+      const stepKey = viewStepKey(sessionId, props.code)
+      const [vendorReady, setVendorReady] = React.useState(() => Boolean(window.marked && window.DOMPurify && window.katex))
+      ensureWorkspaceStyles()
 
       React.useEffect(() => {
-        const host = canvasRef.current
-        if (!host) return
-        const nodes = host.querySelectorAll('[data-step], [data-say]')
-        for (const node of nodes) {
-          const current = currentStep + 1
-          let hidden = false
-          let dimmed = false
-          const ds = node.getAttribute('data-step')
-          if (ds) {
-            const match = /^\s*(\d+)\s*(?:-\s*(\d+)\s*)?$/.exec(ds)
-            if (match) {
-              const first = Number(match[1])
-              const last = match[2] != null ? Number(match[2]) : Number.POSITIVE_INFINITY
-              hidden = current < first || current > last
-            }
-          }
-          const say = node.getAttribute('data-say')
-          if (say) {
-            const n = Number.parseInt(say, 10)
-            if (n) {
-              if (current < n) hidden = true
-              else if (current > n) dimmed = true
-            }
-          }
-          node.style.transition = 'opacity .25s ease'
-          node.style.opacity = hidden ? '0' : (dimmed ? '0.32' : '1')
-          node.style.pointerEvents = hidden ? 'none' : 'auto'
-        }
-      }, [currentStep, svgHtml, view.svg, hasSteps])
+        let cancelled = false
+        ensureWorkspaceVendor().then(() => { if (!cancelled) setVendorReady(true) })
+        return () => { cancelled = true }
+      }, [])
 
-      if (!svgHtml) return props.children || null
+      const innerHtml = React.useMemo(() => nativeRenderer.viewInnerHTML(view, false), [view, vendorReady])
+
+      React.useLayoutEffect(() => {
+        const host = bodyRef.current
+        if (!host) return
+        fixLearnViewDrawings(host)
+        const saved = nativeStepAt.get(stepKey) || 0
+        host.querySelectorAll('.st').forEach((st) => {
+          applyLearnStep(st, st.dataset.key ? (nativeStepAt.get(st.dataset.key) || 0) : saved)
+        })
+      }, [innerHtml, stepKey])
+
+      if (!innerHtml) return props.children || null
+
+      const onBodyClick = (event) => {
+        const target = event.target instanceof Element ? event.target.closest('[data-stmove], [data-stgo]') : null
+        if (!target || !event.currentTarget.contains(target)) return
+        const st = target.closest('.st')
+        if (!st) return
+        event.preventDefault()
+        event.stopPropagation()
+        const dots = [...st.querySelectorAll('.st-dot')]
+        const cur = Math.max(0, dots.findIndex((d) => d.classList.contains('on')))
+        const next = target.dataset.stgo != null ? Number(target.dataset.stgo) : cur + Number(target.dataset.stmove || 0)
+        const applied = applyLearnStep(st, next)
+        nativeStepAt.set(stepKey, applied)
+        if (nativeStepAt.size > 300) nativeStepAt.delete(nativeStepAt.keys().next().value)
+      }
 
       const openMap = () => {
         try { window.dispatchEvent(new CustomEvent(OPEN_MAP_EVENT, { detail: { sessionId } })) } catch { /* ignore */ }
       }
+      const openPage = () => {
+        try { window.dispatchEvent(new CustomEvent(OPEN_PAGE_EVENT, { detail: { sessionId } })) } catch { /* ignore */ }
+      }
 
-      const title = typeof view.title === 'string' && view.title.trim() ? view.title.trim() : (hasSteps ? '一步步看' : '图解')
+      const title = typeof view.title === 'string' && view.title.trim() ? view.title.trim() : (LEARN_VIEW_KINDS[view.kind] || '图')
       const alt = typeof view.alt === 'string' ? view.alt.trim() : ''
 
-      return h('figure', {
-        className: 'dsh-learn-card', 'data-dsh-learn-card': '1',
+      return h('div', {
+        className: 'dsh-learn-card dsh-learn-native', 'data-dsh-learn-card': '1',
         'aria-label': alt || title,
       },
-        h('div', { className: 'dsh-learn-head' },
-          h('span', { className: 'dsh-learn-title' }, title),
-          h('div', { className: 'dsh-learn-head-actions' },
-            editable ? h(LearnButton, { onClick: openMap, title: '打开学习地图' }, '学习地图') : null,
+        h('div', { className: 'vl-workspace vl-inline', 'data-kind': view.kind },
+          h('div', { className: 'vl-inline-head' },
+            h('span', { className: 'vt' }, title),
+            editable ? h('div', { className: 'dsh-learn-head-actions' },
+              h(LearnButton, { onClick: openPage, title: '在学习页中查看' }, '学习页'),
+              h(LearnButton, { onClick: openMap, title: '打开学习地图' }, '学习地图'),
+            ) : null,
           ),
+          h('div', { ref: bodyRef, className: 'vl-inline-body', onClick: onBodyClick, dangerouslySetInnerHTML: { __html: innerHtml } }),
         ),
-        hasSteps && caption ? h('div', { className: 'dsh-learn-caption' }, caption) : null,
-        h('div', { className: 'dsh-learn-canvas', ref: canvasRef, dangerouslySetInnerHTML: { __html: svgHtml } }),
-        hasSteps ? h('div', { className: 'dsh-learn-controls' },
-          h(LearnButton, { onClick: () => setStep(Math.max(0, currentStep - 1)), disabled: currentStep === 0 }, '上一步'),
-          h(StepDots, { count: steps.length, step: currentStep, onGo: setStep }),
-          h('span', { className: 'dsh-learn-step-count' }, `${currentStep + 1} / ${steps.length}`),
-          h(LearnButton, { onClick: () => setStep(Math.min(steps.length - 1, currentStep + 1)), disabled: currentStep === steps.length - 1 }, '下一步'),
-        ) : null,
       )
     }
 
@@ -510,7 +509,7 @@ window.__ModuleLoader__.load({
         return props.children || h('pre', null, String(props.code || ''))
       }
       return h(LearnViewCard, {
-        view: parsed.view, sessionId: props.sessionId, editable: learn, children: props.children,
+        view: parsed.view, code: props.code, sessionId: props.sessionId, editable: learn, children: props.children,
       })
     }
 
@@ -735,9 +734,9 @@ window.__ModuleLoader__.load({
       }, [sessionId, initialMap, onClose])
 
       if (typeof document === 'undefined') return null
+      ensureWorkspaceStyles()
       return ReactDOM.createPortal(
         h(React.Fragment, null,
-          h('style', null, WORKSPACE_CSS),
           !ready && !error ? h('div', { className: 'dsh-learn-ws-loading' },
             h('span', { className: 'dsh-learn-pulse' }),
             h('span', null, '正在打开学习页…'),

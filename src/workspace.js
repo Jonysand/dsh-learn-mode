@@ -2,14 +2,78 @@
 // Learning page (directory, map, note rail, retell pages, marks, colors) but
 // runs entirely inside the DSH client and talks only to this plugin's own host
 // routes. It never loads a webpage, iframe, or the old service.
+const LEARN_VIEW_KINDS = { draw: '图', steps: '一步步的图', tree: '组成', web: '关系', flow: '流程', compare: '对比', cause: '因果', analogy: '类比', layers: '分层', instance: '实物', timeline: '历史', scale: '尺度', formula: '公式' }
+const LEARN_REL_LABELS = { contains: '包含', partOf: '属于', isa: '是一种', kind: '它的一种', needs: '依赖', usedBy: '被依赖', causes: '导致', because: '起因', contrast: '对比', extends: '延伸', example: '例子' }
+
+function ensureLearnPurifyHooks() {
+  if (!window.DOMPurify || window.__dshLearnPurifyHooked) return
+  window.__dshLearnPurifyHooked = true
+  const ns = 'http://www.w3.org/2000/svg'
+  window.DOMPurify.addHook('afterSanitizeAttributes', (el) => {
+    if (el.tagName === 'A' && /^https?:/i.test(el.getAttribute('href') || '')) {
+      el.setAttribute('target', '_blank')
+      el.setAttribute('rel', 'noopener')
+    }
+  })
+  window.DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
+    if (node.namespaceURI !== ns) return
+    const v = String(data.attrValue || '')
+    if ((data.attrName === 'href' || data.attrName === 'xlink:href') && !v.startsWith('#')) data.keepAttr = false
+    else if (/url\(\s*['"]?(?!#)/i.test(v)) data.keepAttr = false
+  })
+}
+
+let learnSvgSeq = 0
+function fixLearnViewDrawings(scope) {
+  if (!scope || !scope.querySelectorAll) return
+  scope.querySelectorAll('.dw svg').forEach((svg) => {
+    if (svg.dataset.fixed) return
+    svg.dataset.fixed = '1'
+    const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number)
+    if (vb.length === 4 && vb[2] > 0) svg.style.maxWidth = vb[2] + 'px'
+    svg.removeAttribute('width')
+    svg.removeAttribute('height')
+    const pre = 'd' + (++learnSvgSeq) + '-'
+    const map = {}
+    svg.querySelectorAll('[id]').forEach((el) => { map[el.id] = pre + el.id; el.id = pre + el.id })
+    if (!Object.keys(map).length) return
+    const fix = (value) => value.replace(/url\(\s*['"]?#([^'")\s]+)['"]?\s*\)/g, (m, id) => (map[id] ? 'url(#' + map[id] + ')' : m)).replace(/^#(.+)$/, (m, id) => (map[id] ? '#' + map[id] : m))
+    svg.querySelectorAll('*').forEach((el) => { for (const a of [...el.attributes]) { const value = fix(a.value); if (value !== a.value) el.setAttribute(a.name, value) } })
+  })
+}
+
+function applyLearnStep(st, rawK) {
+  if (!st) return 0
+  const frames = st.querySelectorAll('.st-frame')
+  const count = st.classList.contains('says')
+    ? Math.max(st.querySelectorAll('.st-dot').length, st.querySelectorAll('.st-pic [data-say]').length, 1)
+    : (frames.length || st.querySelectorAll('.st-dot').length || 1)
+  const k = Math.max(0, Math.min(count - 1, Number(rawK) || 0))
+  frames.forEach((f, i) => f.classList.toggle('on', i === k))
+  st.querySelectorAll('.st-dot').forEach((d, i) => d.classList.toggle('on', i === k))
+  const prev = st.querySelector('[data-stmove="-1"]')
+  const next = st.querySelector('[data-stmove="1"]')
+  if (prev) prev.disabled = k === 0
+  if (next) next.disabled = k === count - 1
+  st.querySelectorAll('.st-pic [data-step]').forEach((el) => {
+    const m = /^\s*(\d+)\s*(?:-\s*(\d+)\s*)?$/.exec(el.getAttribute('data-step'))
+    if (m) el.classList.toggle('st-off', k + 1 < +m[1] || (m[2] != null && k + 1 > +m[2]))
+  })
+  st.querySelectorAll('.st-pic [data-say]').forEach((el) => {
+    const n = parseInt(el.getAttribute('data-say'), 10)
+    if (!n) return
+    el.classList.toggle('st-off', k + 1 < n)
+    el.classList.toggle('st-said', k + 1 > n)
+  })
+  return k
+}
+
 function mountLearnWorkspace(container, options) {
   'use strict'
   const sessionId = options.sessionId
   const BASE = '/plugin/learn-mode'
   const SVG_NS = 'http://www.w3.org/2000/svg'
   const RT = '~r'
-  const KINDS = { draw: '图', steps: '一步步的图', tree: '组成', web: '关系', flow: '流程', compare: '对比', cause: '因果', analogy: '类比', layers: '分层', instance: '实物', timeline: '历史', scale: '尺度', formula: '公式' }
-  const REL = { contains: '包含', partOf: '属于', isa: '是一种', kind: '它的一种', needs: '依赖', usedBy: '被依赖', causes: '导致', because: '起因', contrast: '对比', extends: '延伸', example: '例子' }
   const TAGS = [['red', '红'], ['pink', '粉'], ['coral', '珊瑚'], ['orange', '橙'], ['brown', '棕'], ['sand', '沙'], ['lime', '青柠'], ['green', '绿'], ['mint', '薄荷'], ['teal', '青'], ['cyan', '湖蓝'], ['sky', '天蓝'], ['indigo', '靛蓝'], ['violet', '紫罗兰'], ['purple', '紫'], ['magenta', '品红'], ['gray', '灰'], ['slate', '石板']]
   const ERR = {
     service_down: '连不上本机学习服务，稍后再试。',
@@ -123,192 +187,18 @@ function mountLearnWorkspace(container, options) {
 
   // Markdown and SVG sanitization are provided by local vendor files loaded by
   // the DSH client shell; no CDN or external network request is involved.
-  if (window.DOMPurify && !window.__dshLearnPurifyHooked) {
-    window.__dshLearnPurifyHooked = true
-    window.DOMPurify.addHook('afterSanitizeAttributes', (el) => {
-      if (el.tagName === 'A' && /^https?:/i.test(el.getAttribute('href') || '')) {
-        el.setAttribute('target', '_blank')
-        el.setAttribute('rel', 'noopener')
-      }
-    })
-    window.DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
-      if (node.namespaceURI !== SVG_NS) return
-      const v = String(data.attrValue || '')
-      if ((data.attrName === 'href' || data.attrName === 'xlink:href' || data.attrName === 'href') && !v.startsWith('#')) data.keepAttr = false
-      else if (/url\(\s*['"]?(?!#)/i.test(v)) data.keepAttr = false
-    })
-  }
+  ensureLearnPurifyHooks()
   function md(src) {
     const text = String(src == null ? '' : src)
     if (window.marked && window.DOMPurify) {
+      ensureLearnPurifyHooks()
       try { return window.DOMPurify.sanitize(window.marked.parse(text, { breaks: true, gfm: true })) } catch { /* fallback */ }
     }
     return text.split(/\n{2,}/).map((p) => '<p>' + esc(p).replace(/\n/g, '<br>') + '</p>').join('')
   }
 
-  // ---------- figure renderers (same shapes as Vibe Learning) ----------
-  const note = (n) => (n ? '<small>' + esc(n) + '</small>' : '')
-  const pct = (x) => x.toFixed(2) + '%'
-  const RENDER = {
-    tree(v) {
-      const node = (n, d) => {
-        if (!n || typeof n !== 'object' || d > 4) return ''
-        const kids = arr(n.children).slice(0, 10)
-        const mark = n.mark === true || (n.id && n.id === v.mark)
-        return '<li><span class="tn' + (mark ? ' mark' : '') + '"><b>' + esc(n.name) + '</b>' + note(n.note) + '</span>' +
-          (kids.length ? '<ul>' + kids.map((k) => node(k, d + 1)).join('') + '</ul>' : '') + '</li>'
-      }
-      return '<div class="tv"><ul>' + node(v.root, 0) + '</ul></div>'
-    },
-    web(v) {
-      const c = v.center || {}
-      const links = arr(v.links).slice(0, 10)
-      const n = links.length || 1
-      const pts = links.map((l, i) => {
-        const a = -Math.PI / 2 + (i * 2 * Math.PI) / n
-        return { l, x: 50 + 38 * Math.cos(a), y: 50 + 39 * Math.sin(a) }
-      })
-      const f = (x) => x.toFixed(2)
-      const svg = '<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">' + pts.map((p) => '<line x1="50" y1="50" x2="' + f(p.x) + '" y2="' + f(p.y) + '" class="r-' + esc(p.l.rel) + '"/>').join('') + '</svg>'
-      const labels = pts.map((p) => '<span class="wl r-' + esc(p.l.rel) + '" style="left:' + f(50 + (p.x - 50) * 0.5) + '%;top:' + f(50 + (p.y - 50) * 0.5) + '%">' + esc(REL[p.l.rel] || p.l.rel || '相关') + '</span>').join('')
-      const nodes = pts.map((p) => '<div class="wn" style="left:' + f(p.x) + '%;top:' + f(p.y) + '%"><b>' + esc(p.l.name) + '</b>' + note(p.l.note) + '</div>').join('')
-      const center = '<div class="wn wc" style="left:50%;top:50%"><b>' + esc(c.name) + '</b>' + note(c.note) + '</div>'
-      const groups = {}
-      for (const l of links) (groups[l.rel] = groups[l.rel] || []).push(l)
-      const list = '<div class="wv-list"><div class="wv-c">' + esc(c.name) + '</div>' + Object.keys(groups).map((r) => '<div><span class="wl r-' + esc(r) + '">' + esc(REL[r] || r) + '</span>' + groups[r].map((l) => esc(l.name) + (l.note ? '（' + esc(l.note) + '）' : '')).join('、') + '</div>').join('') + '</div>'
-      return '<div class="wv"><div class="wv-graph">' + svg + labels + nodes + center + '</div>' + list + '</div>'
-    },
-    flow(v) {
-      const steps = arr(v.steps).slice(0, 10)
-      const actors = arr(v.actors).filter((a) => a && a.id).slice(0, 5)
-      if (!actors.length) {
-        return '<ol class="fl">' + steps.map((s, i) => '<li><span class="fn">' + (i + 1) + '</span><div><b>' + esc(s.title) + '</b><div class="md">' + md(s.body || '') + '</div></div></li>').join('') + '</ol>'
-      }
-      const n = actors.length
-      const col = (id) => actors.findIndex((a) => a.id === id)
-      const mid = (i) => ((i + 0.5) / n) * 100
-      const lives = actors.map((_, i) => '<span class="sq-life" style="left:' + pct(mid(i)) + '"></span>').join('')
-      let h = '<div class="sq" style="--n:' + n + ';--lw:' + Math.max(0.8, n * 0.3).toFixed(1) + 'fr"><div class="sq-lanes sq-head">' + actors.map((a) => '<div><span>' + esc(a.name || a.id) + '</span></div>').join('') + '</div><div class="sq-gap"></div>'
-      steps.forEach((s, k) => {
-        const a = col(s.from)
-        const b = col(s.to)
-        const at = col(s.at != null ? s.at : a >= 0 && b < 0 ? s.from : s.to)
-        let g = ''
-        if (a >= 0 && b >= 0 && a !== b) {
-          const l = Math.min(a, b)
-          g = '<span class="sq-arr' + (b < a ? ' rev' : '') + '" style="left:' + pct(mid(l)) + ';width:' + pct((Math.abs(b - a) / n) * 100) + '"></span>' +
-            '<span class="sq-num" style="left:' + pct((mid(a) + mid(b)) / 2) + '">' + (k + 1) + '</span>'
-        } else if (at >= 0 || a >= 0) {
-          g = '<span class="sq-num at" style="left:' + pct(mid(at >= 0 ? at : a)) + '">' + (k + 1) + '</span>'
-        }
-        h += '<div class="sq-lanes sq-cell">' + lives + g + '</div><div class="sq-txt"><b><i>' + (k + 1) + '</i>' + esc(s.title) + '</b>' + (s.body ? '<div class="md">' + md(s.body) + '</div>' : '') + '</div>'
-      })
-      return h + '</div>'
-    },
-    compare(v) {
-      const items = arr(v.items).slice(0, 4)
-      const rows = arr(v.rows).slice(0, 8)
-      const val = (r, j) => esc(arr(r.values)[j] == null ? '' : arr(r.values)[j])
-      const grid = '<div class="cv-grid" style="grid-template-columns:minmax(84px,.8fr) repeat(' + items.length + ',minmax(0,1fr))"><div class="cv-h"></div>' +
-        items.map((it) => '<div class="cv-h">' + esc(it.name) + '</div>').join('') +
-        rows.map((r) => '<div class="cv-a">' + esc(r.aspect) + '</div>' + items.map((_, j) => '<div>' + val(r, j) + '</div>').join('')).join('') + '</div>'
-      const cards = '<div class="cv-cards">' + items.map((it, j) => '<div class="cv-card"><b>' + esc(it.name) + '</b><dl>' + rows.map((r) => '<div><dt>' + esc(r.aspect) + '</dt><dd>' + val(r, j) + '</dd></div>').join('') + '</dl></div>').join('') + '</div>'
-      return grid + cards + (v.bottom ? '<p class="v-bottom">' + esc(v.bottom) + '</p>' : '')
-    },
-    cause(v) {
-      const chain = arr(v.chain).slice(0, 8)
-      return '<div class="ca">' + chain.map((c, i) => (i ? '<div class="ca-arrow">↓ 所以</div>' : '') + '<div class="ca-n">' + esc(c.text) + '</div>').join('') + '</div>' +
-        (v.flip ? '<div class="ca-flip"><span>反过来想</span>' + esc(String(v.flip).replace(/^反过来想[：:，,]?\s*/, '')) + '</div>' : '')
-    },
-    analogy(v) {
-      const pairs = arr(v.pairs).slice(0, 8)
-      return '<div class="an"><div class="an-h">这里</div><div></div><div class="an-h">' + esc(v.source ? '像' + v.source + '里的' : '像') + '</div>' +
-        pairs.map((p) => '<div class="an-r">' + esc(p.real) + '</div><div class="an-x">⟷</div><div class="an-l">' + esc(p.like) + '</div>').join('') + '</div>' +
-        (v.breaks ? '<div class="an-b"><span>哪里不像</span>' + esc(v.breaks) + '</div>' : '')
-    },
-    layers(v) {
-      const ls = arr(v.layers).slice(0, 6)
-      let h = ''
-      for (let i = ls.length - 1; i >= 0; i--) {
-        const l = ls[i] || {}
-        h = '<div class="ly"><div class="ly-h"><b>' + esc(l.name) + '</b>' + note(l.note) + '</div>' + h + '</div>'
-      }
-      return (v.label ? '<div class="ly-label">' + esc(v.label) + '</div>' : '') + h
-    },
-    instance(v) {
-      if (str(v.code)) {
-        const lines = String(v.code).replace(/\n$/, '').split('\n').slice(0, 40)
-        const marks = arr(v.marks).filter((m) => Number.isInteger(m.line))
-        const at = new Map(marks.map((m, i) => [m.line, i + 1]))
-        return '<div class="in-code"><pre>' + lines.map((ln, i) => '<span class="in-l' + (at.has(i + 1) ? ' mk' : '') + '"><i>' + (i + 1) + '</i>' + esc(ln) + (at.has(i + 1) ? '<em>' + at.get(i + 1) + '</em>' : '') + '</span>').join('') + '</pre></div>' +
-          (marks.length ? '<ol class="in-notes">' + marks.map((m) => '<li>第 ' + m.line + ' 行：' + esc(m.note) + '</li>').join('') + '</ol>' : '')
-      }
-      return '<dl class="in-rows">' + arr(v.rows).slice(0, 12).map((r) => '<div><dt>' + esc(r.label) + '</dt><dd>' + esc(r.value) + '</dd></div>').join('') + '</dl>'
-    },
-    timeline(v) {
-      return '<ol class="tl">' + arr(v.events).slice(0, 12).map((e) => '<li><span class="when">' + esc(e.when) + '</span><div><b>' + esc(e.what) + '</b>' + note(e.note) + '</div></li>').join('') + '</ol>'
-    },
-    scale(v) {
-      const items = arr(v.items).slice(0, 10).map((it) => Object.assign({}, it, { value: Number(it.value) || 0 }))
-      const t = v.log ? (x) => Math.log10(Math.max(x, 1e-12)) : (x) => x
-      const vals = items.map((it) => t(it.value))
-      const max = Math.max(...vals, 0)
-      const min = v.log ? Math.min(...vals) : 0
-      const w = (x) => (max === min ? 100 : 6 + ((x - min) / (max - min)) * 94)
-      const fmt = (x) => (Math.abs(x) >= 1e5 || (Math.abs(x) < 1e-3 && x !== 0) ? x.toExponential(1) : String(Math.round(x * 1000) / 1000))
-      return '<div class="sc">' + items.map((it, i) => '<div class="sc-r"><span>' + esc(it.name) + '</span><span class="sc-bar"><i style="width:' + w(vals[i]).toFixed(1) + '%"></i></span><span class="sc-v">' + esc(it.label || fmt(it.value) + (v.unit ? ' ' + v.unit : '')) + '</span></div>').join('') + '</div>' +
-        (v.log ? '<p class="hint">对数刻度：每长一截是十倍。</p>' : '')
-    },
-    steps(v) {
-      const layer = str(v.svg) || !arr(v.steps).some((x) => x && str(x.svg))
-      const ss = arr(v.steps).filter((x) => x && (layer ? str(x.md) || str(x.say) : str(x.svg))).slice(0, 16)
-      const says = layer && ss.length && ss.every((x) => !str(x.md))
-      if (layer && !ss.length) return RENDER.draw(v)
-      const frames = ss.map((x, i) => '<div class="st-frame' + (i ? '' : ' on') + '">' + (x.md ? '<div class="md st-cap">' + md(x.md) + '</div>' : '') + (layer ? '' : RENDER.draw(x)) + '</div>').join('')
-      const dots = ss.map((_, i) => '<button type="button" class="st-dot' + (i ? '' : ' on') + '" data-stgo="' + i + '" aria-label="第 ' + (i + 1) + ' 步"></button>').join('')
-      return '<div class="st' + (layer ? ' layer' : '') + (says ? ' says' : '') + '">' + frames + (layer ? '<div class="st-pic">' + RENDER.draw(v) + '</div>' : '') + '<div class="st-bar"><button type="button" class="btn sm" data-stmove="-1" disabled>上一步</button><span class="st-dots">' + dots + '</span><button type="button" class="btn sm" data-stmove="1"' + (ss.length > 1 ? '' : ' disabled') + '>下一步</button></div></div>'
-    },
-    draw(v) {
-      const src = String(v.svg || '')
-      if (!window.DOMPurify || !/^\s*<svg[\s>]/i.test(src)) return ''
-      const svg = window.DOMPurify.sanitize(src, { USE_PROFILES: { svg: true, svgFilters: true }, FORBID_TAGS: ['style', 'image', 'foreignObject', 'a', 'script'] })
-      return '<div class="dw">' + svg + '</div>'
-    },
-    formula(v) {
-      let tex = '<code>' + esc(v.tex) + '</code>'
-      if (window.katex) { try { tex = window.katex.renderToString(String(v.tex || ''), { throwOnError: false, displayMode: true }) } catch { /* keep source */ } }
-      return '<div class="fm">' + tex + '</div>' +
-        (arr(v.parts).length ? '<dl class="fm-parts">' + arr(v.parts).map((p) => '<div><dt>' + esc(p.sym) + '</dt><dd>' + esc(p.means) + '</dd></div>').join('') + '</dl>' : '') +
-        (v.read ? '<p class="v-bottom">' + esc(v.read) + '</p>' : '')
-    },
-  }
-  function viewHTML(v, live) {
-    const R = RENDER[v.kind]
-    if (!R) return ''
-    let inner
-    try { inner = R(v) } catch {
-      if (live) return ''
-      inner = '<p class="hint">这张图没画出来。</p>'
-    }
-    return '<figure class="view-fig v-' + esc(v.kind) + '" aria-label="' + esc(v.alt || KINDS[v.kind]) + '">' + (v.title ? '<figcaption class="vt">' + esc(v.title) + '</figcaption>' : '') + inner + '</figure>'
-  }
-  let idSeq = 0
-  function fixDrawings(scope) {
-    scope.querySelectorAll('.dw svg').forEach((svg) => {
-      if (svg.dataset.fixed) return
-      svg.dataset.fixed = '1'
-      const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number)
-      if (vb.length === 4 && vb[2] > 0) svg.style.maxWidth = vb[2] + 'px'
-      svg.removeAttribute('width')
-      svg.removeAttribute('height')
-      const pre = 'd' + (++idSeq) + '-'
-      const map = {}
-      svg.querySelectorAll('[id]').forEach((el) => { map[el.id] = pre + el.id; el.id = pre + el.id })
-      if (!Object.keys(map).length) return
-      const fix = (value) => value.replace(/url\(\s*['"]?#([^'")\s]+)['"]?\s*\)/g, (m, id) => (map[id] ? 'url(#' + map[id] + ')' : m)).replace(/^#(.+)$/, (m, id) => (map[id] ? '#' + map[id] : m))
-      svg.querySelectorAll('*').forEach((el) => { for (const a of [...el.attributes]) { const value = fix(a.value); if (value !== a.value) el.setAttribute(a.name, value) } })
-    })
-  }
+  const { RENDER, viewHTML } = createLearnFigureRenderer({ md })
+  const fixDrawings = fixLearnViewDrawings
   function blockHTML(b, key) {
     if (!b) return ''
     if (b.t === 'text') return '<div class="md a-text">' + md(b.md) + '</div>'
@@ -865,24 +755,7 @@ function mountLearnWorkspace(container, options) {
     })
   }
   function setStep(st, rawK, quiet) {
-    const frames = st.querySelectorAll('.st-frame')
-    const k = Math.max(0, Math.min(frames.length - 1, rawK))
-    frames.forEach((f, i) => f.classList.toggle('on', i === k))
-    st.querySelectorAll('.st-dot').forEach((d, i) => d.classList.toggle('on', i === k))
-    const prev = st.querySelector('[data-stmove="-1"]')
-    const next = st.querySelector('[data-stmove="1"]')
-    if (prev) prev.disabled = k === 0
-    if (next) next.disabled = k === frames.length - 1
-    st.querySelectorAll('.st-pic [data-step]').forEach((el) => {
-      const m = /^\s*(\d+)\s*(?:-\s*(\d+)\s*)?$/.exec(el.getAttribute('data-step'))
-      if (m) el.classList.toggle('st-off', k + 1 < +m[1] || (m[2] != null && k + 1 > +m[2]))
-    })
-    st.querySelectorAll('.st-pic [data-say]').forEach((el) => {
-      const n = parseInt(el.getAttribute('data-say'), 10)
-      if (!n) return
-      el.classList.toggle('st-off', k + 1 < n)
-      el.classList.toggle('st-said', k + 1 > n)
-    })
+    const k = applyLearnStep(st, rawK)
     if (st.dataset.key) S.stepAt[st.dataset.key] = k
     if (!quiet) layoutRail()
   }
@@ -2005,4 +1878,171 @@ function mountLearnWorkspace(container, options) {
     container.className = ''
   }
   return { destroy, openMap, closeMap, refresh: () => pollState(false) }
+}
+
+// Shared figure renderers used by both mountLearnWorkspace and native chat learn-view fences.
+function createLearnFigureRenderer(deps) {
+  const opts = deps || {}
+  const arr = (v) => (Array.isArray(v) ? v : [])
+  const str = (v) => typeof v === 'string' && v.trim()
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+  const md = (src) => (typeof opts.md === 'function' ? opts.md(src) : esc(src))
+  const REL = LEARN_REL_LABELS
+  const note = (n) => (n ? '<small>' + esc(n) + '</small>' : '')
+  const pct = (x) => x.toFixed(2) + '%'
+  const RENDER = {
+    tree(v) {
+      const node = (n, d) => {
+        if (!n || typeof n !== 'object' || d > 4) return ''
+        const kids = arr(n.children).slice(0, 10)
+        const mark = n.mark === true || (n.id && n.id === v.mark)
+        return '<li><span class="tn' + (mark ? ' mark' : '') + '"><b>' + esc(n.name) + '</b>' + note(n.note) + '</span>' +
+          (kids.length ? '<ul>' + kids.map((k) => node(k, d + 1)).join('') + '</ul>' : '') + '</li>'
+      }
+      return '<div class="tv"><ul>' + node(v.root, 0) + '</ul></div>'
+    },
+    web(v) {
+      const c = v.center || {}
+      const links = arr(v.links).slice(0, 10)
+      const n = links.length || 1
+      const pts = links.map((l, i) => {
+        const a = -Math.PI / 2 + (i * 2 * Math.PI) / n
+        return { l, x: 50 + 38 * Math.cos(a), y: 50 + 39 * Math.sin(a) }
+      })
+      const f = (x) => x.toFixed(2)
+      const svg = '<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">' + pts.map((p) => '<line x1="50" y1="50" x2="' + f(p.x) + '" y2="' + f(p.y) + '" class="r-' + esc(p.l.rel) + '"/>').join('') + '</svg>'
+      const labels = pts.map((p) => '<span class="wl r-' + esc(p.l.rel) + '" style="left:' + f(50 + (p.x - 50) * 0.5) + '%;top:' + f(50 + (p.y - 50) * 0.5) + '%">' + esc(REL[p.l.rel] || p.l.rel || '相关') + '</span>').join('')
+      const nodes = pts.map((p) => '<div class="wn" style="left:' + f(p.x) + '%;top:' + f(p.y) + '%"><b>' + esc(p.l.name) + '</b>' + note(p.l.note) + '</div>').join('')
+      const center = '<div class="wn wc" style="left:50%;top:50%"><b>' + esc(c.name) + '</b>' + note(c.note) + '</div>'
+      const groups = {}
+      for (const l of links) (groups[l.rel] = groups[l.rel] || []).push(l)
+      const list = '<div class="wv-list"><div class="wv-c">' + esc(c.name) + '</div>' + Object.keys(groups).map((r) => '<div><span class="wl r-' + esc(r) + '">' + esc(REL[r] || r) + '</span>' + groups[r].map((l) => esc(l.name) + (l.note ? '（' + esc(l.note) + '）' : '')).join('、') + '</div>').join('') + '</div>'
+      return '<div class="wv"><div class="wv-graph">' + svg + labels + nodes + center + '</div>' + list + '</div>'
+    },
+    flow(v) {
+      const steps = arr(v.steps).slice(0, 10)
+      const actors = arr(v.actors).filter((a) => a && a.id).slice(0, 5)
+      if (!actors.length) {
+        return '<ol class="fl">' + steps.map((s, i) => '<li><span class="fn">' + (i + 1) + '</span><div><b>' + esc(s.title) + '</b><div class="md">' + md(s.body || '') + '</div></div></li>').join('') + '</ol>'
+      }
+      const n = actors.length
+      const col = (id) => actors.findIndex((a) => a.id === id)
+      const mid = (i) => ((i + 0.5) / n) * 100
+      const lives = actors.map((_, i) => '<span class="sq-life" style="left:' + pct(mid(i)) + '"></span>').join('')
+      let h = '<div class="sq" style="--n:' + n + ';--lw:' + Math.max(0.8, n * 0.3).toFixed(1) + 'fr"><div class="sq-lanes sq-head">' + actors.map((a) => '<div><span>' + esc(a.name || a.id) + '</span></div>').join('') + '</div><div class="sq-gap"></div>'
+      steps.forEach((s, k) => {
+        const a = col(s.from)
+        const b = col(s.to)
+        const at = col(s.at != null ? s.at : a >= 0 && b < 0 ? s.from : s.to)
+        let g = ''
+        if (a >= 0 && b >= 0 && a !== b) {
+          const l = Math.min(a, b)
+          g = '<span class="sq-arr' + (b < a ? ' rev' : '') + '" style="left:' + pct(mid(l)) + ';width:' + pct((Math.abs(b - a) / n) * 100) + '"></span>' +
+            '<span class="sq-num" style="left:' + pct((mid(a) + mid(b)) / 2) + '">' + (k + 1) + '</span>'
+        } else if (at >= 0 || a >= 0) {
+          g = '<span class="sq-num at" style="left:' + pct(mid(at >= 0 ? at : a)) + '">' + (k + 1) + '</span>'
+        }
+        h += '<div class="sq-lanes sq-cell">' + lives + g + '</div><div class="sq-txt"><b><i>' + (k + 1) + '</i>' + esc(s.title) + '</b>' + (s.body ? '<div class="md">' + md(s.body) + '</div>' : '') + '</div>'
+      })
+      return h + '</div>'
+    },
+    compare(v) {
+      const items = arr(v.items).slice(0, 4)
+      const rows = arr(v.rows).slice(0, 8)
+      const val = (r, j) => esc(arr(r.values)[j] == null ? '' : arr(r.values)[j])
+      const grid = '<div class="cv-grid" style="grid-template-columns:minmax(84px,.8fr) repeat(' + items.length + ',minmax(0,1fr))"><div class="cv-h"></div>' +
+        items.map((it) => '<div class="cv-h">' + esc(it.name) + '</div>').join('') +
+        rows.map((r) => '<div class="cv-a">' + esc(r.aspect) + '</div>' + items.map((_, j) => '<div>' + val(r, j) + '</div>').join('')).join('') + '</div>'
+      const cards = '<div class="cv-cards">' + items.map((it, j) => '<div class="cv-card"><b>' + esc(it.name) + '</b><dl>' + rows.map((r) => '<div><dt>' + esc(r.aspect) + '</dt><dd>' + val(r, j) + '</dd></div>').join('') + '</dl></div>').join('') + '</div>'
+      return grid + cards + (v.bottom ? '<p class="v-bottom">' + esc(v.bottom) + '</p>' : '')
+    },
+    cause(v) {
+      const chain = arr(v.chain).slice(0, 8)
+      return '<div class="ca">' + chain.map((c, i) => (i ? '<div class="ca-arrow">↓ 所以</div>' : '') + '<div class="ca-n">' + esc(c.text) + '</div>').join('') + '</div>' +
+        (v.flip ? '<div class="ca-flip"><span>反过来想</span>' + esc(String(v.flip).replace(/^反过来想[：:，,]?\s*/, '')) + '</div>' : '')
+    },
+    analogy(v) {
+      const pairs = arr(v.pairs).slice(0, 8)
+      return '<div class="an"><div class="an-h">这里</div><div></div><div class="an-h">' + esc(v.source ? '像' + v.source + '里的' : '像') + '</div>' +
+        pairs.map((p) => '<div class="an-r">' + esc(p.real) + '</div><div class="an-x">⟷</div><div class="an-l">' + esc(p.like) + '</div>').join('') + '</div>' +
+        (v.breaks ? '<div class="an-b"><span>哪里不像</span>' + esc(v.breaks) + '</div>' : '')
+    },
+    layers(v) {
+      const ls = arr(v.layers).slice(0, 6)
+      let h = ''
+      for (let i = ls.length - 1; i >= 0; i--) {
+        const l = ls[i] || {}
+        h = '<div class="ly"><div class="ly-h"><b>' + esc(l.name) + '</b>' + note(l.note) + '</div>' + h + '</div>'
+      }
+      return (v.label ? '<div class="ly-label">' + esc(v.label) + '</div>' : '') + h
+    },
+    instance(v) {
+      if (str(v.code)) {
+        const lines = String(v.code).replace(/\n$/, '').split('\n').slice(0, 40)
+        const marks = arr(v.marks).filter((m) => Number.isInteger(m.line))
+        const at = new Map(marks.map((m, i) => [m.line, i + 1]))
+        return '<div class="in-code"><pre>' + lines.map((ln, i) => '<span class="in-l' + (at.has(i + 1) ? ' mk' : '') + '"><i>' + (i + 1) + '</i>' + esc(ln) + (at.has(i + 1) ? '<em>' + at.get(i + 1) + '</em>' : '') + '</span>').join('') + '</pre></div>' +
+          (marks.length ? '<ol class="in-notes">' + marks.map((m) => '<li>第 ' + m.line + ' 行：' + esc(m.note) + '</li>').join('') + '</ol>' : '')
+      }
+      return '<dl class="in-rows">' + arr(v.rows).slice(0, 12).map((r) => '<div><dt>' + esc(r.label) + '</dt><dd>' + esc(r.value) + '</dd></div>').join('') + '</dl>'
+    },
+    timeline(v) {
+      return '<ol class="tl">' + arr(v.events).slice(0, 12).map((e) => '<li><span class="when">' + esc(e.when) + '</span><div><b>' + esc(e.what) + '</b>' + note(e.note) + '</div></li>').join('') + '</ol>'
+    },
+    scale(v) {
+      const items = arr(v.items).slice(0, 10).map((it) => Object.assign({}, it, { value: Number(it.value) || 0 }))
+      const t = v.log ? (x) => Math.log10(Math.max(x, 1e-12)) : (x) => x
+      const vals = items.map((it) => t(it.value))
+      const max = Math.max(...vals, 0)
+      const min = v.log ? Math.min(...vals) : 0
+      const w = (x) => (max === min ? 100 : 6 + ((x - min) / (max - min)) * 94)
+      const fmt = (x) => (Math.abs(x) >= 1e5 || (Math.abs(x) < 1e-3 && x !== 0) ? x.toExponential(1) : String(Math.round(x * 1000) / 1000))
+      return '<div class="sc">' + items.map((it, i) => '<div class="sc-r"><span>' + esc(it.name) + '</span><span class="sc-bar"><i style="width:' + w(vals[i]).toFixed(1) + '%"></i></span><span class="sc-v">' + esc(it.label || fmt(it.value) + (v.unit ? ' ' + v.unit : '')) + '</span></div>').join('') + '</div>' +
+        (v.log ? '<p class="hint">对数刻度：每长一截是十倍。</p>' : '')
+    },
+    steps(v) {
+      const layer = str(v.svg) || !arr(v.steps).some((x) => x && str(x.svg))
+      const ss = arr(v.steps).filter((x) => x && (layer ? str(x.md) || str(x.say) : str(x.svg))).slice(0, 16)
+      const says = layer && ss.length && ss.every((x) => !str(x.md))
+      if (layer && !ss.length) return RENDER.draw(v)
+      const frames = ss.map((x, i) => '<div class="st-frame' + (i ? '' : ' on') + '">' + (x.md ? '<div class="md st-cap">' + md(x.md) + '</div>' : '') + (layer ? '' : RENDER.draw(x)) + '</div>').join('')
+      const dots = ss.map((_, i) => '<button type="button" class="st-dot' + (i ? '' : ' on') + '" data-stgo="' + i + '" aria-label="第 ' + (i + 1) + ' 步"></button>').join('')
+      return '<div class="st' + (layer ? ' layer' : '') + (says ? ' says' : '') + '">' + frames + (layer ? '<div class="st-pic">' + RENDER.draw(v) + '</div>' : '') + '<div class="st-bar"><button type="button" class="btn sm" data-stmove="-1" disabled>上一步</button><span class="st-dots">' + dots + '</span><button type="button" class="btn sm" data-stmove="1"' + (ss.length > 1 ? '' : ' disabled') + '>下一步</button></div></div>'
+    },
+    draw(v) {
+      const src = String(v.svg || '')
+      if (!/^\s*<svg[\s>]/i.test(src)) return ''
+      if (window.DOMPurify) {
+        ensureLearnPurifyHooks()
+        const svg = window.DOMPurify.sanitize(src, { USE_PROFILES: { svg: true, svgFilters: true }, FORBID_TAGS: ['style', 'image', 'foreignObject', 'a', 'script'] })
+        return '<div class="dw">' + svg + '</div>'
+      }
+      if (typeof opts.fallbackSvg === 'function') {
+        const svg = opts.fallbackSvg(src)
+        return svg ? '<div class="dw">' + svg + '</div>' : ''
+      }
+      return ''
+    },
+    formula(v) {
+      let tex = '<code>' + esc(v.tex) + '</code>'
+      if (window.katex) { try { tex = window.katex.renderToString(String(v.tex || ''), { throwOnError: false, displayMode: true }) } catch { /* keep source */ } }
+      return '<div class="fm">' + tex + '</div>' +
+        (arr(v.parts).length ? '<dl class="fm-parts">' + arr(v.parts).map((p) => '<div><dt>' + esc(p.sym) + '</dt><dd>' + esc(p.means) + '</dd></div>').join('') + '</dl>' : '') +
+        (v.read ? '<p class="v-bottom">' + esc(v.read) + '</p>' : '')
+    },
+  }
+  function viewInnerHTML(v, live) {
+    const R = v && RENDER[v.kind]
+    if (!R) return ''
+    try { return R(v) } catch {
+      return live ? '' : '<p class="hint">这张图没画出来。</p>'
+    }
+  }
+  function viewHTML(v, live) {
+    if (!v || !RENDER[v.kind]) return ''
+    const inner = viewInnerHTML(v, live)
+    if (!inner && live) return ''
+    return '<figure class="view-fig v-' + esc(v.kind) + '" aria-label="' + esc(v.alt || LEARN_VIEW_KINDS[v.kind]) + '">' + (v.title ? '<figcaption class="vt">' + esc(v.title) + '</figcaption>' : '') + inner + '</figure>'
+  }
+  return { RENDER, viewHTML, viewInnerHTML }
 }

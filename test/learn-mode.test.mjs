@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
 import { ProjectStore, validSessionId } from '../store.js'
 import { parseAnswer, buildQuestionContext, summarizeAnswer } from '../learning.js'
@@ -152,6 +153,31 @@ test('store: migrates v1 turns and unanchored marks without inventing anchors', 
   assert.equal(project.qas[0].blocks[0].t, 'text')
   assert.equal(project.legacyMarks.length, 1)
   assert.equal(project.legacyMarks[0].text, '旧重点')
+})
+
+test('store: deleteProject permanently removes the project and blocks late writes', (t) => {
+  const root = tempDir(t)
+  const store = new ProjectStore(root)
+  const { dir } = store.ensure('session-drop')
+  const sibling = store.ensure('session-keep')
+  fs.mkdirSync(path.join(dir, 'files'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'files', 'note.md'), '学习资料', 'utf8')
+  store.createQa('session-drop', { q: '会被删除的问题' })
+  store.deleteProject('session-drop')
+  assert.equal(fs.existsSync(dir), false)
+  assert.equal(store.get('session-drop'), null)
+  assert.equal(store.isClosed('session-drop'), true)
+  assert.throws(() => store.ensure('session-drop'), (error) => error.code === 'project_deleted' && error.status === 409)
+  assert.equal(fs.existsSync(dir), false)
+  assert.equal(fs.existsSync(sibling.dir), true)
+  assert.equal(store.deleteProject('../outside'), false)
+
+  store.reopen('session-drop')
+  const fresh = store.ensure('session-drop')
+  assert.equal(fresh.created, true)
+  assert.equal(fresh.project.qas.length, 0)
+  assert.equal(fs.existsSync(dir), true)
+  assert.equal(store.isClosed('session-drop'), false)
 })
 
 test('parser: learn-view fences, saved marker, old JSON-line fallback and plain text', () => {
@@ -369,6 +395,69 @@ test('host: mutations are whitelisted and scoped to the learning project', async
   assert.equal(restored.trash.length, 0)
 })
 
+test('host: archiving removes learning data, ignores late events, and unarchive starts fresh', async (t) => {
+  const root = tempDir(t)
+  const store = new ProjectStore(root)
+  const fake = fakeHost('session-learn-archive')
+  const host = new LearnHost({ ctx: fake.ctx, store, spec: SPEC })
+  t.after(() => host.close())
+  const info = await host.ensure('session-learn-archive')
+  const qa = store.createQa('session-learn-archive', { q: '归档前的问答' })
+  store.finishQa('session-learn-archive', qa.id, { raw: SAMPLE_ANSWER, blocks: parseAnswer(SAMPLE_ANSWER) })
+  fs.mkdirSync(path.join(info.projectDir, 'files'), { recursive: true })
+  fs.writeFileSync(path.join(info.projectDir, 'files', 'note.md'), '资料', 'utf8')
+  const sibling = store.ensure('session-keep')
+  host.fail('session-learn-archive', qa.id, 'upstream_error', '失败')
+  const runtime = host.runtimeOf('session-learn-archive')
+  runtime.activeQaId = qa.id
+  host.queueOf('session-learn-archive').push({ qaId: qa.id, question: qa.q })
+  host.streams.set(qa.id, '流式内容')
+  host.cancelRequested.add(qa.id)
+
+  fake.ctx.emit('workspace/session-archived', { sessionId: 'session-learn-archive' })
+  assert.equal(fs.existsSync(info.projectDir), false)
+  assert.equal(store.get('session-learn-archive'), null)
+  assert.equal(store.isClosed('session-learn-archive'), true)
+  assert.equal(host.runtime.has('session-learn-archive'), false)
+  assert.equal(host.pendingQueues.has('session-learn-archive'), false)
+  assert.equal(host.failed.has('session-learn-archive'), false)
+  assert.equal(host.streams.has(qa.id), false)
+  assert.equal(host.cancelRequested.has(qa.id), false)
+  assert.equal(host.cwdPrepared.has('session-learn-archive'), false)
+  assert.equal(fs.existsSync(sibling.dir), true)
+
+  fake.ctx.emit('session/event', fake.session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  fake.ctx.emit('agent/assistant-stream', { agent: { id: 'session-learn-archive' }, frame: { type: 'start' } })
+  await assert.rejects(() => host.ensure('session-learn-archive'), (error) => error.code === 'project_deleted')
+  await assert.rejects(() => host.ask('session-learn-archive', { q: '归档后还能问吗' }), (error) => error.status === 409)
+  assert.equal(fs.existsSync(info.projectDir), false)
+
+  fake.ctx.emit('workspace/session-unarchiving', { sessionId: 'session-learn-archive' })
+  assert.equal(store.isClosed('session-learn-archive'), false)
+  const restored = await host.ensure('session-learn-archive')
+  assert.equal(restored.created, true)
+  assert.equal(store.get('session-learn-archive').qas.length, 0)
+  assert.equal(fake.cwdCalls.length, 2)
+})
+
+test('host: permanent session deletion removes every matching learning project', async (t) => {
+  const root = tempDir(t)
+  const store = new ProjectStore(root)
+  const fake = fakeHost('session-learn-delete')
+  const host = new LearnHost({ ctx: fake.ctx, store, spec: SPEC })
+  t.after(() => host.close())
+  const one = store.ensure('session-learn-delete')
+  const two = store.ensure('session-learn-child')
+  const keep = store.ensure('session-keep')
+  fake.ctx.emit('workspace/session-deleted', { sessionIds: ['session-learn-delete', 'session-learn-child'] })
+  assert.equal(fs.existsSync(one.dir), false)
+  assert.equal(fs.existsSync(two.dir), false)
+  assert.equal(store.isClosed('session-learn-delete'), true)
+  assert.equal(store.isClosed('session-learn-child'), true)
+  assert.equal(fs.existsSync(keep.dir), true)
+  assert.equal(store.isClosed('session-keep'), false)
+})
+
 test('independence: plugin source calls no Vibe Learning service, URL, web project or browser tab', () => {
   const files = ['index.js', 'client.js', 'store.js', 'learning.js', 'prompt.md', 'package.json', 'cordis.patch.yml']
   for (const name of files) {
@@ -392,4 +481,89 @@ test('independence: plugin source calls no Vibe Learning service, URL, web proje
   assert.match(client, /conversation\.chat\.markdown\.fence/)
   assert.match(client, /\/vendor\/marked\.min\.js/)
   assert.equal(/vibe-learning\/data|VIBE_LEARNING|vibe-learning-plugin/.test(client), false)
+})
+
+test('client views: all 13 learn-view kinds share workspace renderers and step logic', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'src', 'workspace.js'), 'utf8')
+  const sandbox = { window: {}, console }
+  vm.createContext(sandbox)
+  vm.runInContext(`${source}\n;globalThis.__views = { LEARN_VIEW_KINDS, createLearnFigureRenderer, applyLearnStep }`, sandbox)
+  const { LEARN_VIEW_KINDS, createLearnFigureRenderer, applyLearnStep } = sandbox.__views
+  const expectedKinds = ['draw', 'steps', 'tree', 'web', 'flow', 'compare', 'cause', 'analogy', 'layers', 'instance', 'timeline', 'scale', 'formula']
+  assert.deepEqual(Object.keys(LEARN_VIEW_KINDS), expectedKinds)
+
+  const renderer = createLearnFigureRenderer({
+    md: (s) => `<p>${String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`,
+    fallbackSvg: (s) => s.replace('<script>', '').replace('</script>', ''),
+  })
+  const samples = {
+    draw: { kind: 'draw', title: 'D', svg: '<svg viewBox="0 0 600 200"><text>x</text></svg>' },
+    steps: { kind: 'steps', title: 'S', steps: [{ say: '一' }, { say: '二' }], svg: '<svg viewBox="0 0 600 200"><g data-say="1">一</g></svg>' },
+    tree: { kind: 'tree', root: { name: '根', children: [{ name: '叶' }] } },
+    web: { kind: 'web', center: { name: '中' }, links: [{ name: '边', rel: 'needs' }] },
+    flow: { kind: 'flow', steps: [{ title: '第一步', body: '做' }] },
+    compare: { kind: 'compare', items: [{ name: 'A' }, { name: 'B' }], rows: [{ aspect: 'x', values: ['<b>1</b>', '2'] }], bottom: '结论' },
+    cause: { kind: 'cause', chain: [{ text: '因' }, { text: '果' }], flip: '反过来' },
+    analogy: { kind: 'analogy', source: '生活', pairs: [{ real: '进程', like: '厨房' }], breaks: '不像处' },
+    layers: { kind: 'layers', layers: [{ name: '上层' }, { name: '下层' }], label: '分层' },
+    instance: { kind: 'instance', rows: [{ label: '端口', value: '3000' }] },
+    timeline: { kind: 'timeline', events: [{ when: '昨天', what: '发生了', note: '记' }] },
+    scale: { kind: 'scale', items: [{ name: '小', value: 1 }, { name: '大', value: 10 }], unit: '倍' },
+    formula: { kind: 'formula', tex: 'E=mc^2', parts: [{ sym: 'E', means: '能量' }], read: '读法' },
+  }
+  for (const kind of expectedKinds) {
+    const html = renderer.viewInnerHTML(samples[kind], false)
+    assert.ok(html && html.length > 10, `${kind} should render non-empty HTML`)
+    assert.equal(html.includes('<b>1</b>'), false, `${kind} must escape raw HTML values`)
+  }
+  assert.match(renderer.viewInnerHTML(samples.compare), /cv-grid/)
+  assert.match(renderer.viewInnerHTML(samples.compare), /结论/)
+  assert.match(renderer.viewInnerHTML(samples.instance), /in-rows/)
+  assert.match(renderer.viewInnerHTML(samples.steps), /st layer says/)
+  assert.match(renderer.viewInnerHTML(samples.draw), /viewBox="0 0 600 200"/)
+
+  // Step class toggling matches layered whiteboard semantics.
+  const makeEl = (attrs) => {
+    const classes = new Set()
+    return {
+      attrs, disabled: false,
+      classList: { toggle(name, on) { if (on) classes.add(name); else classes.delete(name) }, has(name) { return classes.has(name) } },
+      getAttribute(k) { return this.attrs[k] ?? null },
+    }
+  }
+  const dots = [makeEl({}), makeEl({})]
+  dots[0].classList.toggle('on', true)
+  const say1 = makeEl({ 'data-say': '1' })
+  const say2 = makeEl({ 'data-say': '2' })
+  const band = makeEl({ 'data-step': '2-3' })
+  const prev = makeEl({ 'data-stmove': '-1' })
+  const next = makeEl({ 'data-stmove': '1' })
+  const st = {
+    attrs: {}, classList: { contains: (c) => c === 'says' },
+    querySelectorAll(sel) {
+      if (sel === '.st-frame') return []
+      if (sel === '.st-dot') return dots
+      if (sel === '.st-pic [data-step]') return [band]
+      if (sel === '.st-pic [data-say]') return [say1, say2]
+      return []
+    },
+    querySelector(sel) { return sel === '[data-stmove="-1"]' ? prev : (sel === '[data-stmove="1"]' ? next : null) },
+  }
+  assert.equal(applyLearnStep(st, 0), 0)
+  assert.equal(say1.classList.has('st-off'), false)
+  assert.equal(say2.classList.has('st-off'), true)
+  assert.equal(band.classList.has('st-off'), true)
+  assert.equal(prev.disabled, true)
+  assert.equal(applyLearnStep(st, 2), 1)
+  assert.equal(say1.classList.has('st-said'), true)
+  assert.equal(say2.classList.has('st-off'), false)
+  assert.equal(band.classList.has('st-off'), false)
+  assert.equal(next.disabled, true)
+
+  const client = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8')
+  assert.equal(client.includes("view.kind !== 'draw' && view.kind !== 'steps'"), false)
+  assert.match(client, /hasOwnProperty\.call\(LEARN_VIEW_KINDS, view\.kind\)/)
+  assert.match(client, /vl-workspace vl-inline/)
+  const css = fs.readFileSync(path.join(ROOT, 'src', 'workspace.css'), 'utf8')
+  assert.match(css, /\.vl-workspace \.page-jump \{[^}]*height: 32px;[^}]*appearance: auto;/)
 })

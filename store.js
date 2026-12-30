@@ -79,6 +79,7 @@ export class ProjectStore {
   constructor(root) {
     if (!root) throw new Error('ProjectStore needs a data root')
     this.root = path.resolve(root)
+    this.closed = new Set()
     fs.mkdirSync(path.join(this.root, 'projects'), { recursive: true })
   }
 
@@ -89,6 +90,10 @@ export class ProjectStore {
 
   fileFor(sessionId) {
     return path.join(this.dirFor(sessionId), 'project.json')
+  }
+
+  isClosed(sessionId) {
+    return this.closed.has(sessionId)
   }
 
   has(sessionId) {
@@ -121,6 +126,9 @@ export class ProjectStore {
   }
 
   ensure(sessionId) {
+    if (this.closed.has(sessionId)) {
+      throw Object.assign(new Error('这个学习项目已随会话归档删除。'), { code: 'project_deleted', status: 409 })
+    }
     const dir = this.dirFor(sessionId)
     const file = this.fileFor(sessionId)
     fs.mkdirSync(path.join(dir, 'files'), { recursive: true })
@@ -134,6 +142,9 @@ export class ProjectStore {
   }
 
   save(sessionId, project) {
+    if (this.closed.has(sessionId)) {
+      throw Object.assign(new Error('这个学习项目已随会话归档删除。'), { code: 'project_deleted', status: 409 })
+    }
     const file = this.fileFor(sessionId)
     fs.mkdirSync(path.dirname(file), { recursive: true })
     project.updatedAt = new Date().toISOString()
@@ -141,6 +152,19 @@ export class ProjectStore {
     fs.writeFileSync(temp, `${JSON.stringify(project, null, 2)}\n`, 'utf8')
     fs.renameSync(temp, file)
     return project
+  }
+
+  deleteProject(sessionId) {
+    if (!validSessionId(sessionId)) return false
+    this.closed.add(sessionId)
+    const dir = this.dirFor(sessionId)
+    const existed = fs.existsSync(dir)
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    return existed
+  }
+
+  reopen(sessionId) {
+    if (validSessionId(sessionId)) this.closed.delete(sessionId)
   }
 
   update(sessionId, change) {

@@ -115,12 +115,62 @@ export class LearnHost {
       const disposeStream = this.ctx?.on?.('agent/assistant-stream', (payload) => this.onAssistantStream(payload))
       if (typeof disposeStream === 'function') this.disposers.push(disposeStream)
     } catch { /* minimal hosts */ }
+    for (const [name, handler] of [
+      ['workspace/session-archived', (request) => this.onSessionArchived(request)],
+      ['workspace/session-unarchiving', (request) => this.onSessionUnarchiving(request)],
+      ['workspace/session-deleted', (request) => this.onSessionDeleted(request)],
+    ]) {
+      try {
+        const dispose = this.ctx?.on?.(name, handler)
+        if (typeof dispose === 'function') this.disposers.push(dispose)
+      } catch { /* minimal hosts */ }
+    }
   }
 
   close() {
     for (const dispose of this.disposers.splice(0)) {
       try { dispose() } catch { /* already unloaded */ }
     }
+  }
+
+  forgetSession(sessionId) {
+    const id = String(sessionId || '')
+    if (!validSessionId(id)) return false
+    const state = this.runtime.get(id)
+    const qaIds = new Set()
+    if (state?.activeQaId) qaIds.add(state.activeQaId)
+    for (const entry of this.pendingQueues.get(id) || []) {
+      if (entry?.qaId) qaIds.add(entry.qaId)
+    }
+    this.runtime.delete(id)
+    this.pendingQueues.delete(id)
+    this.failed.delete(id)
+    this.cwdPrepared.delete(id)
+    for (const qaId of qaIds) {
+      this.streams.delete(qaId)
+      this.cancelRequested.delete(qaId)
+    }
+    try {
+      return this.store.deleteProject(id)
+    } catch (error) {
+      this.pushLog(`删除会话学习项目失败（${id}）：${error?.message || error}`)
+      return false
+    }
+  }
+
+  onSessionArchived(request) {
+    return this.forgetSession(request?.sessionId)
+  }
+
+  onSessionDeleted(request) {
+    for (const id of Array.isArray(request?.sessionIds) ? request.sessionIds : []) {
+      this.forgetSession(id)
+    }
+  }
+
+  onSessionUnarchiving(request) {
+    const id = String(request?.sessionId || '')
+    if (validSessionId(id)) this.store.reopen(id)
   }
 
   presetOf(agent) {
@@ -204,6 +254,9 @@ export class LearnHost {
     if (!validSessionId(sessionId)) {
       throw Object.assign(new Error('会话 id 不对。'), { status: 400 })
     }
+    if (this.store.isClosed(sessionId)) {
+      throw Object.assign(new Error('这个学习项目已随会话归档删除。'), { code: 'project_deleted', status: 409 })
+    }
     if (this.ensuring.has(sessionId)) return this.ensuring.get(sessionId)
     const pending = this.ensureNow(sessionId).finally(() => { this.ensuring.delete(sessionId) })
     this.ensuring.set(sessionId, pending)
@@ -219,6 +272,9 @@ export class LearnHost {
     if (resolved?.error) throw resolved.error
     const agent = resolved?.agent
     if (!agent) throw new Error('找不到这个 DSH 会话。')
+    if (this.store.isClosed(sessionId)) {
+      throw Object.assign(new Error('这个学习项目已随会话归档删除。'), { code: 'project_deleted', status: 409 })
+    }
     const preset = this.presetOf(agent)
     if (preset !== 'learn') return { learn: false, preset }
     const { project, created, dir } = this.store.ensure(sessionId)
@@ -242,6 +298,7 @@ export class LearnHost {
 
   onSessionEvent(session, event) {
     if (!session?.id || !event?.type) return
+    if (this.store.isClosed(String(session.id))) return
     if (!this.isLearnSession(session)) return
     const sessionId = String(session.id)
     const state = this.runtimeOf(sessionId)
@@ -327,6 +384,7 @@ export class LearnHost {
   onAssistantStream(payload) {
     const agent = payload?.agent
     const sessionId = String(agent?.id || agent?.session?.id || '')
+    if (this.store.isClosed(sessionId)) return
     if (!validSessionId(sessionId) || !this.isLearnSession({ id: sessionId })) return
     const state = this.runtime.get(sessionId)
     if (!state?.activeQaId) return
@@ -409,11 +467,13 @@ export class LearnHost {
         content: [{ type: 'text', text: question }],
       }, AbortSignal.timeout(60000))
     } catch (error) {
-      this.store.removeQa(sessionId, qa.id)
-      const queue = this.queueOf(sessionId)
-      const index = queue.findIndex((entry) => entry.qaId === qa.id)
-      if (index >= 0) queue.splice(index, 1)
-      this.fail(sessionId, qa.id, 'upstream_error', error?.message || '发送失败')
+      if (!this.store.isClosed(sessionId)) {
+        this.store.removeQa(sessionId, qa.id)
+        const queue = this.queueOf(sessionId)
+        const index = queue.findIndex((entry) => entry.qaId === qa.id)
+        if (index >= 0) queue.splice(index, 1)
+        this.fail(sessionId, qa.id, 'upstream_error', error?.message || '发送失败')
+      }
       throw error
     }
     return { ok: true, qa: { ...qa, streamText: '' } }
